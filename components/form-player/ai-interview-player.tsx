@@ -8,10 +8,8 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { Progress } from '@/components/ui/progress'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Textarea } from '@/components/ui/textarea'
-import { Send, Loader2, Check, Sparkles } from 'lucide-react'
+import { Send, Loader2, Check, Sparkles, AlertCircle } from 'lucide-react'
 import { toast } from 'sonner'
-import { QuestionRenderer } from './question-renderer'
 
 interface Message {
   id: string
@@ -34,14 +32,18 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
   const [messages, setMessages] = useState<Message[]>([])
   const [currentQuestionIndex, setCurrentQuestionIndex] = useState(0)
   const [answers, setAnswers] = useState<Record<string, Json>>({})
-  const [isAIThinking, setIsAIThinking] = useState(false)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isSubmitted, setIsSubmitted] = useState(false)
   const [userInput, setUserInput] = useState('')
   const [isProcessing, setIsProcessing] = useState(false)
+  const [aiConfigured, setAiConfigured] = useState<boolean | null>(null)
+  const [streamingMessage, setStreamingMessage] = useState('')
+  const [isStreaming, setIsStreaming] = useState(false)
+  const [waitingForAnswer, setWaitingForAnswer] = useState(false)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
+  const currentStreamingMessageId = useRef<string | null>(null)
 
   const currentQuestion = questions[currentQuestionIndex]
   const progress = questions.length > 0 ? ((currentQuestionIndex + 1) / questions.length) * 100 : 0
@@ -53,92 +55,125 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
 
   useEffect(() => {
     scrollToBottom()
-  }, [messages])
+  }, [messages, streamingMessage])
 
-  // Initialize with greeting
+  // Check if AI is configured
   useEffect(() => {
-    if (messages.length === 0 && questions.length > 0) {
-      setTimeout(() => {
-        askNextQuestion()
-      }, 500)
+    const checkAIConfig = async () => {
+      try {
+        const response = await fetch('/api/ai-interview')
+        const data = await response.json()
+        setAiConfigured(data.configured)
+      } catch (error) {
+        console.error('Failed to check AI configuration:', error)
+        setAiConfigured(false)
+      }
     }
+    checkAIConfig()
   }, [])
 
-  const askNextQuestion = async () => {
+  // Initialize with first question
+  useEffect(() => {
+    if (messages.length === 0 && questions.length > 0 && aiConfigured === true) {
+      setTimeout(() => {
+        askQuestion()
+      }, 500)
+    }
+  }, [aiConfigured])
+
+  const askQuestion = async () => {
     if (currentQuestionIndex >= questions.length) {
       handleCompletion()
       return
     }
 
-    setIsAIThinking(true)
+    setIsStreaming(true)
+    setWaitingForAnswer(false)
 
-    // Simulate AI thinking time
-    await new Promise(resolve => setTimeout(resolve, 800))
+    const messageId = `ai-${Date.now()}`
+    currentStreamingMessageId.current = messageId
 
-    const question = questions[currentQuestionIndex]
+    try {
+      const response = await fetch('/api/ai-interview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: messages.map(m => ({ role: m.role, content: m.content })),
+          formTitle: form.title,
+          questions: questions,
+          currentQuestionIndex: currentQuestionIndex,
+          mode: 'ask'
+        })
+      })
 
-    // Generate conversational question message
-    const questionText = await generateQuestionMessage(question, currentQuestionIndex === 0)
+      if (!response.ok) {
+        throw new Error('Failed to get AI response')
+      }
 
-    const aiMessage: Message = {
-      id: `ai-${Date.now()}`,
-      role: 'ai',
-      content: questionText,
-      timestamp: new Date(),
-      questionId: question.id
+      const reader = response.body?.getReader()
+      const decoder = new TextDecoder()
+      let accumulatedText = ''
+
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          const chunk = decoder.decode(value)
+          const lines = chunk.split('\n')
+
+          for (const line of lines) {
+            if (line.startsWith('0:')) {
+              const content = line.substring(2).trim()
+              if (content) {
+                try {
+                  const parsed = JSON.parse(content)
+                  if (parsed && typeof parsed === 'string') {
+                    accumulatedText += parsed
+                    setStreamingMessage(accumulatedText)
+                  }
+                } catch (e) {
+                  // Not JSON, might be plain text
+                  accumulatedText += content
+                  setStreamingMessage(accumulatedText)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Add the complete AI message
+      const aiMessage: Message = {
+        id: messageId,
+        role: 'ai',
+        content: accumulatedText || 'Hi! Let me ask you the first question.',
+        timestamp: new Date(),
+        questionId: questions[currentQuestionIndex].id
+      }
+
+      setMessages(prev => [...prev, aiMessage])
+      setStreamingMessage('')
+      setIsStreaming(false)
+      setWaitingForAnswer(true)
+      currentStreamingMessageId.current = null
+
+      // Focus input
+      setTimeout(() => inputRef.current?.focus(), 100)
+    } catch (error) {
+      console.error('Error asking question:', error)
+      toast.error('Failed to load question. Please try again.')
+      setIsStreaming(false)
+      setStreamingMessage('')
+      currentStreamingMessageId.current = null
     }
-
-    setMessages(prev => [...prev, aiMessage])
-    setIsAIThinking(false)
-
-    // Focus input
-    setTimeout(() => inputRef.current?.focus(), 100)
-  }
-
-  const generateQuestionMessage = async (question: QuestionConfig, isFirst: boolean): Promise<string> => {
-    let intro = ''
-
-    if (isFirst) {
-      intro = `Hi! Thanks for taking the time to fill out this form. I'm here to help guide you through the questions. Let's get started!\n\n`
-    }
-
-    let questionText = question.title
-
-    if (question.description) {
-      questionText += `\n\n${question.description}`
-    }
-
-    // Add helpful hints based on question type
-    let hint = ''
-    if (question.type === 'dropdown' && question.options) {
-      hint = `\n\nYou can choose from: ${question.options.join(', ')}`
-    } else if (question.type === 'checkboxes' && question.options) {
-      hint = `\n\nYou can select multiple options from: ${question.options.join(', ')}`
-    } else if (question.type === 'yes_no') {
-      hint = `\n\nJust answer with yes or no.`
-    } else if (question.type === 'rating') {
-      hint = `\n\nPlease rate from ${question.minValue || 1} to ${question.maxValue || 5} stars.`
-    } else if (question.type === 'opinion_scale') {
-      hint = `\n\nPlease provide a rating from ${question.minValue || 1} to ${question.maxValue || 10}.`
-    } else if (question.type === 'email') {
-      hint = `\n\nPlease provide a valid email address.`
-    } else if (question.type === 'phone') {
-      hint = `\n\nPlease provide your phone number.`
-    } else if (question.type === 'url') {
-      hint = `\n\nPlease provide a valid URL.`
-    }
-
-    if (question.required) {
-      hint += `\n\n(This field is required)`
-    }
-
-    return intro + questionText + hint
   }
 
   const handleSendMessage = async () => {
-    if (!userInput.trim() || !currentQuestion || isProcessing) return
+    if (!userInput.trim() || !currentQuestion || isProcessing || isStreaming) return
 
     setIsProcessing(true)
+    setWaitingForAnswer(false)
 
     // Add user message
     const userMessage: Message = {
@@ -152,182 +187,141 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
     const inputValue = userInput.trim()
     setUserInput('')
 
-    // Process the answer
-    await processUserAnswer(inputValue, currentQuestion)
+    // Validate the answer with AI
+    await validateAnswer(inputValue, currentQuestion, [...messages, userMessage])
 
     setIsProcessing(false)
   }
 
-  const processUserAnswer = async (input: string, question: QuestionConfig) => {
-    setIsAIThinking(true)
-
-    // Simulate AI processing
-    await new Promise(resolve => setTimeout(resolve, 600))
-
-    // Parse and validate the answer based on question type
-    let parsedAnswer: Json = input
-    let isValid = true
-    let errorMessage = ''
+  const validateAnswer = async (input: string, question: QuestionConfig, conversationHistory: Message[]) => {
+    setIsStreaming(true)
+    const messageId = `ai-validate-${Date.now()}`
+    currentStreamingMessageId.current = messageId
 
     try {
-      switch (question.type) {
-        case 'number':
-          parsedAnswer = parseFloat(input)
-          if (isNaN(parsedAnswer as number)) {
-            isValid = false
-            errorMessage = "I need a number for this question. Could you try again?"
-          }
-          break
+      const response = await fetch('/api/ai-interview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          messages: conversationHistory.map(m => ({ role: m.role, content: m.content })),
+          formTitle: form.title,
+          questions: questions,
+          currentQuestionIndex: currentQuestionIndex,
+          mode: 'validate'
+        })
+      })
 
-        case 'rating':
-          parsedAnswer = parseInt(input)
-          const ratingMin = question.minValue || 1
-          const ratingMax = question.maxValue || 5
-          if (isNaN(parsedAnswer as number) || parsedAnswer < ratingMin || parsedAnswer > ratingMax) {
-            isValid = false
-            errorMessage = `Please provide a rating between ${ratingMin} and ${ratingMax}.`
-          }
-          break
-
-        case 'opinion_scale':
-          parsedAnswer = parseInt(input)
-          const scaleMin = question.minValue || 1
-          const scaleMax = question.maxValue || 10
-          if (isNaN(parsedAnswer as number) || parsedAnswer < scaleMin || parsedAnswer > scaleMax) {
-            isValid = false
-            errorMessage = `Please provide a rating between ${scaleMin} and ${scaleMax}.`
-          }
-          break
-
-        case 'email':
-          const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
-          if (!emailRegex.test(input)) {
-            isValid = false
-            errorMessage = "That doesn't look like a valid email address. Could you check and try again?"
-          }
-          break
-
-        case 'url':
-          try {
-            new URL(input)
-          } catch {
-            isValid = false
-            errorMessage = "That doesn't look like a valid URL. Could you check and try again?"
-          }
-          break
-
-        case 'phone':
-          const phoneRegex = /^[+]?[\d\s\-().]+$/
-          if (!phoneRegex.test(input)) {
-            isValid = false
-            errorMessage = "That doesn't look like a valid phone number. Could you try again?"
-          }
-          break
-
-        case 'yes_no':
-          const normalizedInput = input.toLowerCase()
-          if (normalizedInput.includes('yes') || normalizedInput === 'y') {
-            parsedAnswer = 'yes'
-          } else if (normalizedInput.includes('no') || normalizedInput === 'n') {
-            parsedAnswer = 'no'
-          } else {
-            isValid = false
-            errorMessage = "Please answer with yes or no."
-          }
-          break
-
-        case 'dropdown':
-          if (question.options) {
-            const matchedOption = question.options.find(opt =>
-              opt.toLowerCase() === input.toLowerCase()
-            )
-            if (matchedOption) {
-              parsedAnswer = matchedOption
-            } else {
-              isValid = false
-              errorMessage = `Please choose from: ${question.options.join(', ')}`
-            }
-          }
-          break
-
-        case 'checkboxes':
-          if (question.options) {
-            // Parse comma-separated values
-            const selections = input.split(',').map(s => s.trim())
-            const validSelections = selections.filter(sel =>
-              question.options?.some(opt => opt.toLowerCase() === sel.toLowerCase())
-            )
-            if (validSelections.length > 0) {
-              parsedAnswer = validSelections
-            } else {
-              isValid = false
-              errorMessage = `Please choose from: ${question.options.join(', ')}. You can select multiple by separating them with commas.`
-            }
-          }
-          break
-
-        default:
-          parsedAnswer = input
+      if (!response.ok) {
+        throw new Error('Failed to validate answer')
       }
 
-      // Check required
-      if (question.required && (!parsedAnswer || parsedAnswer === '')) {
-        isValid = false
-        errorMessage = "This field is required. Could you please provide an answer?"
+      const reader = response.body?.getReader()
+      const decoder = new TextDecoder()
+      let accumulatedText = ''
+
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+
+          const chunk = decoder.decode(value)
+          const lines = chunk.split('\n')
+
+          for (const line of lines) {
+            if (line.startsWith('0:')) {
+              const content = line.substring(2).trim()
+              if (content) {
+                try {
+                  const parsed = JSON.parse(content)
+                  if (parsed && typeof parsed === 'string') {
+                    accumulatedText += parsed
+                    setStreamingMessage(accumulatedText)
+                  }
+                } catch (e) {
+                  accumulatedText += content
+                  setStreamingMessage(accumulatedText)
+                }
+              }
+            }
+          }
+        }
       }
 
-    } catch (error) {
-      isValid = false
-      errorMessage = "I had trouble understanding that. Could you try again?"
-    }
+      const aiResponse = accumulatedText.toLowerCase()
 
-    if (!isValid) {
-      // Send error message
-      const errorAiMessage: Message = {
-        id: `ai-error-${Date.now()}`,
+      // Simple heuristic: if response contains positive keywords and no negative ones, assume valid
+      const positiveKeywords = ['great', 'perfect', 'got it', 'thank', 'excellent', 'good', 'noted', 'understood']
+      const negativeKeywords = ['invalid', 'try again', 'not valid', "doesn't look", "can't accept", 'must be', 'required', 'please provide']
+
+      const hasPositive = positiveKeywords.some(kw => aiResponse.includes(kw))
+      const hasNegative = negativeKeywords.some(kw => aiResponse.includes(kw))
+
+      const isValid = hasPositive && !hasNegative
+
+      // Add AI validation message
+      const validationMessage: Message = {
+        id: messageId,
         role: 'ai',
-        content: errorMessage,
-        timestamp: new Date(),
-        questionId: question.id
+        content: accumulatedText,
+        timestamp: new Date()
       }
-      setMessages(prev => [...prev, errorAiMessage])
-      setIsAIThinking(false)
-      return
+
+      setMessages(prev => [...prev, validationMessage])
+      setStreamingMessage('')
+      setIsStreaming(false)
+      currentStreamingMessageId.current = null
+
+      if (isValid) {
+        // Parse and store the answer
+        let parsedAnswer: Json = input
+
+        try {
+          // Type-specific parsing
+          switch (question.type) {
+            case 'number':
+            case 'rating':
+            case 'opinion_scale':
+              parsedAnswer = parseFloat(input)
+              break
+            case 'yes_no':
+              const normalized = input.toLowerCase()
+              parsedAnswer = normalized.includes('yes') || normalized === 'y' ? 'yes' : 'no'
+              break
+            case 'checkboxes':
+              parsedAnswer = input.split(',').map(s => s.trim()).filter(Boolean)
+              break
+            default:
+              parsedAnswer = input
+          }
+        } catch (error) {
+          parsedAnswer = input
+        }
+
+        // Store the answer
+        setAnswers(prev => ({ ...prev, [question.id]: parsedAnswer }))
+
+        // Move to next question
+        setTimeout(() => {
+          setCurrentQuestionIndex(prev => prev + 1)
+          setTimeout(() => askQuestion(), 800)
+        }, 1000)
+      } else {
+        // Invalid answer - wait for retry
+        setWaitingForAnswer(true)
+        setTimeout(() => inputRef.current?.focus(), 100)
+      }
+    } catch (error) {
+      console.error('Error validating answer:', error)
+      toast.error('Failed to validate answer. Please try again.')
+      setIsStreaming(false)
+      setStreamingMessage('')
+      setWaitingForAnswer(true)
+      currentStreamingMessageId.current = null
     }
-
-    // Valid answer - store it
-    setAnswers(prev => ({ ...prev, [question.id]: parsedAnswer }))
-
-    // Send confirmation and move to next question
-    const confirmationMessages = [
-      "Got it, thank you!",
-      "Perfect, thanks!",
-      "Great, got it!",
-      "Thank you!",
-      "Awesome, thanks!",
-      "Noted, thank you!"
-    ]
-    const confirmation = confirmationMessages[Math.floor(Math.random() * confirmationMessages.length)]
-
-    const confirmationMessage: Message = {
-      id: `ai-confirm-${Date.now()}`,
-      role: 'ai',
-      content: confirmation,
-      timestamp: new Date()
-    }
-
-    setMessages(prev => [...prev, confirmationMessage])
-    setIsAIThinking(false)
-
-    // Move to next question
-    setTimeout(() => {
-      setCurrentQuestionIndex(prev => prev + 1)
-      setTimeout(() => askNextQuestion(), 500)
-    }, 800)
   }
 
   const handleCompletion = async () => {
-    setIsAIThinking(true)
+    setIsStreaming(true)
     await new Promise(resolve => setTimeout(resolve, 600))
 
     const completionMessage: Message = {
@@ -338,7 +332,7 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
     }
 
     setMessages(prev => [...prev, completionMessage])
-    setIsAIThinking(false)
+    setIsStreaming(false)
 
     // Submit the form
     setTimeout(() => handleSubmit(), 1000)
@@ -393,6 +387,31 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
     }
   }
 
+  // Show error if AI not configured
+  if (aiConfigured === false) {
+    return (
+      <div className="min-h-screen flex items-center justify-center p-4" style={themeStyles}>
+        <div className="max-w-md text-center">
+          <AlertCircle className="h-12 w-12 text-amber-500 mx-auto mb-4" />
+          <h2 className="text-xl font-semibold text-[var(--text)] mb-2">AI Interview Mode Not Available</h2>
+          <p className="text-[var(--text)]/70 mb-4">
+            This form is configured for AI interview mode, but the AI service is not set up.
+            Please contact the form administrator or use the standard form mode.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  // Show loading while checking configuration
+  if (aiConfigured === null) {
+    return (
+      <div className="min-h-screen flex items-center justify-center" style={themeStyles}>
+        <Loader2 className="h-8 w-8 animate-spin text-[var(--primary)]" />
+      </div>
+    )
+  }
+
   return (
     <div
       className="min-h-screen flex flex-col"
@@ -405,7 +424,7 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
             <h1 className="text-xl font-semibold text-[var(--text)]">{form.title}</h1>
             <div className="flex items-center gap-2 text-sm text-[var(--text)]/60">
               <Sparkles className="h-4 w-4" />
-              <span>AI Interview Mode</span>
+              <span>AI Interview</span>
             </div>
           </div>
           <Progress value={progress} className="h-1" />
@@ -443,8 +462,21 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
             ))}
           </AnimatePresence>
 
+          {/* Streaming message */}
+          {isStreaming && streamingMessage && (
+            <motion.div
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mb-4 flex justify-start"
+            >
+              <div className="max-w-[80%] bg-[var(--text)]/5 text-[var(--text)] rounded-2xl px-4 py-3">
+                <p className="whitespace-pre-wrap break-words">{streamingMessage}</p>
+              </div>
+            </motion.div>
+          )}
+
           {/* AI Thinking indicator */}
-          {isAIThinking && (
+          {isStreaming && !streamingMessage && (
             <motion.div
               initial={{ opacity: 0, y: 10 }}
               animate={{ opacity: 1, y: 0 }}
@@ -478,12 +510,12 @@ export function AIInterviewPlayer({ form }: AIInterviewPlayerProps) {
                 onChange={(e) => setUserInput(e.target.value)}
                 onKeyPress={handleKeyPress}
                 placeholder="Type your answer..."
-                disabled={isProcessing || isSubmitting || isAIThinking}
+                disabled={isProcessing || isSubmitting || isStreaming || !waitingForAnswer}
                 className="flex-1 bg-[var(--background)] border-[var(--text)]/20 text-[var(--text)] placeholder:text-[var(--text)]/40"
               />
               <Button
                 onClick={handleSendMessage}
-                disabled={!userInput.trim() || isProcessing || isSubmitting || isAIThinking}
+                disabled={!userInput.trim() || isProcessing || isSubmitting || isStreaming || !waitingForAnswer}
                 className="bg-[var(--primary)] hover:bg-[var(--primary)]/90 text-white"
               >
                 {isProcessing || isSubmitting ? (
