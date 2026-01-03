@@ -25,8 +25,11 @@ export type QuestionType =
 // Form status
 export type FormStatus = 'draft' | 'published' | 'closed'
 
+// Form mode
+export type FormMode = 'standard' | 'ai_interview'
+
 // Theme presets
-export type ThemePreset = 
+export type ThemePreset =
   | 'midnight'
   | 'ocean'
   | 'sunset'
@@ -42,6 +45,13 @@ export interface ThemeConfig {
   textColor: string
   accentColor: string
   fontFamily: string
+}
+
+// AI Interview configuration
+export interface AIConfig {
+  personality?: string
+  systemPrompt?: string
+  model?: string
 }
 
 // Question configuration
@@ -98,8 +108,10 @@ export interface Database {
           slug: string
           status: FormStatus
           theme: ThemePreset
+          mode: FormMode
           questions: QuestionConfig[]
           thank_you_message: string
+          ai_config: AIConfig | null
           created_at: string
           updated_at: string
         }
@@ -111,8 +123,10 @@ export interface Database {
           slug: string
           status?: FormStatus
           theme?: ThemePreset
+          mode?: FormMode
           questions?: QuestionConfig[]
           thank_you_message?: string
+          ai_config?: AIConfig | null
           created_at?: string
           updated_at?: string
         }
@@ -122,8 +136,10 @@ export interface Database {
           slug?: string
           status?: FormStatus
           theme?: ThemePreset
+          mode?: FormMode
           questions?: QuestionConfig[]
           thank_you_message?: string
+          ai_config?: AIConfig | null
           updated_at?: string
         }
       }

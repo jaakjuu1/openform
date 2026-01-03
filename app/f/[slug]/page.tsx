@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import { createClient } from '@/lib/supabase/server'
 import { FormPlayer } from '@/components/form-player/form-player'
+import { AIInterviewPlayer } from '@/components/form-player/ai-interview-player'
 import { Form } from '@/lib/database.types'
 
 export const dynamic = 'force-dynamic'
@@ -47,6 +48,11 @@ export default async function FormPage({ params }: FormPageProps) {
 
   if (error || !form) {
     notFound()
+  }
+
+  // Render based on form mode
+  if (form.mode === 'ai_interview') {
+    return <AIInterviewPlayer form={form} />
   }
 
   return <FormPlayer form={form} />

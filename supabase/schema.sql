@@ -7,6 +7,7 @@ CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 -- Create enum types
 CREATE TYPE form_status AS ENUM ('draft', 'published', 'closed');
 CREATE TYPE theme_preset AS ENUM ('midnight', 'ocean', 'sunset', 'forest', 'lavender', 'minimal');
+CREATE TYPE form_mode AS ENUM ('standard', 'ai_interview');
 
 -- Profiles table (extends Supabase auth.users)
 CREATE TABLE profiles (
@@ -27,11 +28,13 @@ CREATE TABLE forms (
   slug TEXT NOT NULL,
   status form_status DEFAULT 'draft' NOT NULL,
   theme theme_preset DEFAULT 'minimal' NOT NULL,
+  mode form_mode DEFAULT 'standard' NOT NULL,
   questions JSONB DEFAULT '[]'::jsonb NOT NULL,
   thank_you_message TEXT DEFAULT 'Thank you for your response!' NOT NULL,
+  ai_config JSONB DEFAULT '{}'::jsonb,
   created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
   updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
-  
+
   -- Ensure slug is unique per user
   UNIQUE(user_id, slug)
 );

@@ -3,7 +3,7 @@
 import { useState, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase/client'
-import { Form, QuestionConfig, ThemePreset, FormStatus } from '@/lib/database.types'
+import { Form, QuestionConfig, ThemePreset, FormStatus, FormMode } from '@/lib/database.types'
 import { questionTypes, createDefaultQuestion } from '@/lib/questions'
 import { themes, themeList } from '@/lib/themes'
 import { Button } from '@/components/ui/button'
@@ -39,6 +39,8 @@ import {
   Palette,
   FileText,
   Pencil,
+  Sparkles,
+  MessageSquare,
 } from 'lucide-react'
 import Link from 'next/link'
 import { QuestionEditor } from './question-editor'
@@ -72,8 +74,10 @@ export function FormBuilder({ form: initialForm }: FormBuilderProps) {
       description: form.description,
       slug: form.slug,
       theme: form.theme,
+      mode: form.mode,
       questions: questions,
       thank_you_message: form.thank_you_message,
+      ai_config: form.ai_config,
     }
     const { error } = await supabase
       .from('forms')
@@ -105,7 +109,9 @@ export function FormBuilder({ form: initialForm }: FormBuilderProps) {
       description: form.description,
       slug: form.slug,
       theme: form.theme,
+      mode: form.mode,
       thank_you_message: form.thank_you_message,
+      ai_config: form.ai_config,
     }
     const { error } = await supabase
       .from('forms')
@@ -376,6 +382,60 @@ export function FormBuilder({ form: initialForm }: FormBuilderProps) {
 
             <TabsContent value="settings" className="flex-1 mt-0 overflow-auto data-[state=inactive]:hidden">
               <div className="p-4 space-y-6">
+                <div>
+                  <Label className="text-sm font-medium">Form Mode</Label>
+                  <p className="text-xs text-slate-500 mt-1 mb-3">Choose how users interact with your form</p>
+                  <div className="grid grid-cols-1 gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm({ ...form, mode: 'standard' as FormMode })
+                        setHasUnsavedChanges(true)
+                      }}
+                      className={`
+                        p-4 rounded-lg border-2 transition-all text-left
+                        ${form.mode === 'standard'
+                          ? 'border-blue-500 ring-2 ring-blue-200 bg-blue-50'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                        }
+                      `}
+                    >
+                      <div className="flex items-start gap-3">
+                        <MessageSquare className={`h-5 w-5 mt-0.5 ${form.mode === 'standard' ? 'text-blue-600' : 'text-slate-400'}`} />
+                        <div>
+                          <div className="font-medium text-sm text-slate-900">Standard Mode</div>
+                          <p className="text-xs text-slate-500 mt-1">Traditional one-question-at-a-time form</p>
+                        </div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setForm({ ...form, mode: 'ai_interview' as FormMode })
+                        setHasUnsavedChanges(true)
+                      }}
+                      className={`
+                        p-4 rounded-lg border-2 transition-all text-left
+                        ${form.mode === 'ai_interview'
+                          ? 'border-blue-500 ring-2 ring-blue-200 bg-blue-50'
+                          : 'border-slate-200 hover:border-slate-300 bg-white'
+                        }
+                      `}
+                    >
+                      <div className="flex items-start gap-3">
+                        <Sparkles className={`h-5 w-5 mt-0.5 ${form.mode === 'ai_interview' ? 'text-blue-600' : 'text-slate-400'}`} />
+                        <div>
+                          <div className="font-medium text-sm text-slate-900">AI Interview Mode</div>
+                          <p className="text-xs text-slate-500 mt-1">Conversational AI-powered chat interface</p>
+                        </div>
+                      </div>
+                    </button>
+                  </div>
+                </div>
+
+                <Separator />
+
                 <div>
                   <Label htmlFor="slug" className="text-sm font-medium">Form URL</Label>
                   <div className="mt-2 flex items-center gap-2">
